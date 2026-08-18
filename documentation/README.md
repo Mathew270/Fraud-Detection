@@ -16,6 +16,8 @@ For a quick-start guide and project overview, see the [main README](../README.md
 | [cluster_controller.md](./cluster_controller.md) | Java gRPC control plane: component roles, Strategy Pattern, DooD containerisation, Kubernetes migration strategy |
 | [monitoring.md](./monitoring.md) | Prometheus scrape config, DNS service discovery, Grafana provisioning, available metrics |
 | [infrastructure.md](./infrastructure.md) | Docker Compose topology, Kafka KRaft setup, Redis roles, networking, port reference |
+| [kubernetes_migration.md](./kubernetes_migration.md) | Minikube migration architecture, local image workflow, startup commands, and localhost access |
+| [kubernetes_resources.md](./kubernetes_resources.md) | Kubernetes Deployments, Services, ConfigMaps, RBAC, controller scaling, and pod-based metrics scraping |
 | [ARCHITECTURE_DECISIONS.md](./ARCHITECTURE_DECISIONS.md) | Full Architecture Decision Record (ADR) — why every major technology and pattern was chosen |
 
 ---
