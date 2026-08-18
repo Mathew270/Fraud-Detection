@@ -51,6 +51,11 @@ cluster:
   # Inside Docker, this will be mounted as a volume from the host.
   compose-project-dir: ${COMPOSE_PROJECT_DIR:/app/project}
 
+  # Namespace used by the Kubernetes orchestrator profile.
+  # Minikube injects this from the pod metadata at runtime.
+  kubernetes:
+    namespace: ${KUBERNETES_NAMESPACE:default}
+
   # The list of services that the controller is allowed to scale.
   # This acts as a safety guard — if someone tries to scale "kafka" or "redis"
   # through the API, we reject it because those are infrastructure services

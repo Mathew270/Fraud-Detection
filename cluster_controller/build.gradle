@@ -93,6 +93,10 @@ dependencies {
 	// before publishing them to Redis.
 	implementation 'com.fasterxml.jackson.core:jackson-databind'
 
+	// Fabric8 Kubernetes Client: used by the Kubernetes orchestrator profile
+	// to read Deployment health and scale worker replicas via the API server.
+	implementation 'io.fabric8:kubernetes-client:7.8.0'
+
 	// --- Test Dependencies ---
 
 	// Spring Boot Test: @SpringBootTest, assertions, mock support.
