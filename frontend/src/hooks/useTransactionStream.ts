@@ -21,7 +21,7 @@
 //   mechanisms, memory is bounded on both ends of the pipeline.
 // =============================================================================
 
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef } from "react";
 import type { TransactionEvent, ConnectionStatus } from "../types/events";
 
 /** Maximum number of transactions to keep in the browser's memory. */
@@ -50,7 +50,7 @@ export function useTransactionStream() {
   // transactions: the rolling window of recent events displayed in the feed
   const [transactions, setTransactions] = useState<TransactionEvent[]>([]);
   // status: drives the connection indicator dot in the Navbar
-  const [status, setStatus] = useState<ConnectionStatus>("disconnected");
+  const [status, setStatus] = useState<ConnectionStatus>("reconnecting");
   // totalCount: cumulative counter that never resets (used for stats)
   const [totalCount, setTotalCount] = useState(0);
 
@@ -65,72 +65,72 @@ export function useTransactionStream() {
   /**
    * Establishes the SSE connection.
    *
-   * This is wrapped in useCallback so it can be called both on initial
-   * mount and during reconnection without creating stale closures.
+   * The connection and reconnect timer belong to the same effect so cleanup
+   * closes the current connection and cancels any pending retry.
    */
-  const connect = useCallback(() => {
-    // Clean up any existing connection before opening a new one
-    if (eventSourceRef.current) {
-      eventSourceRef.current.close();
+  useEffect(() => {
+    function connect() {
+      // Clean up any existing connection before opening a new one
+      if (eventSourceRef.current) {
+        eventSourceRef.current.close();
+      }
+
+      const es = new EventSource(SSE_URL);
+      eventSourceRef.current = es;
+
+      // --- Connection opened successfully ---
+      es.onopen = () => {
+        setStatus("connected");
+        // Reset the reconnect counter on successful connection
+        reconnectAttemptRef.current = 0;
+      };
+
+      // --- New transaction event received ---
+      // The SSE protocol sends each event as:
+      //   data:{"transaction_id":"...","amount":250.50,...}\n\n
+      // The browser parses this and fires onmessage with e.data = the JSON string.
+      es.onmessage = (event: MessageEvent) => {
+        try {
+          const tx: TransactionEvent = JSON.parse(event.data);
+          setTransactions((prev) => {
+            // Prepend the new event (newest first) and cap at MAX_EVENTS.
+            // slice() creates a new array reference, triggering React re-render.
+            const updated = [tx, ...prev];
+            return updated.length > MAX_EVENTS
+              ? updated.slice(0, MAX_EVENTS)
+              : updated;
+          });
+          setTotalCount((prev) => prev + 1);
+        } catch {
+          // Malformed JSON — log and skip. This can happen if the server
+          // sends a heartbeat comment (lines starting with ":").
+          console.warn("Failed to parse transaction event:", event.data);
+        }
+      };
+
+      // --- Connection error (server down, network issue, etc.) ---
+      // The browser's EventSource will fire this on any connection failure.
+      // We implement exponential backoff to avoid hammering the server.
+      es.onerror = () => {
+        es.close();
+        setStatus("disconnected");
+
+        // Exponential backoff: 1s, 2s, 4s, 8s, max 30s
+        const attempt = reconnectAttemptRef.current;
+        const delay = Math.min(1000 * Math.pow(2, attempt), 30000);
+        reconnectAttemptRef.current += 1;
+
+        console.log(
+          `SSE transaction stream disconnected. Reconnecting in ${delay}ms (attempt ${attempt + 1})...`
+        );
+
+        reconnectTimeoutRef.current = setTimeout(() => {
+          setStatus("reconnecting");
+          connect();
+        }, delay);
+      };
     }
 
-    setStatus("reconnecting");
-
-    const es = new EventSource(SSE_URL);
-    eventSourceRef.current = es;
-
-    // --- Connection opened successfully ---
-    es.onopen = () => {
-      setStatus("connected");
-      // Reset the reconnect counter on successful connection
-      reconnectAttemptRef.current = 0;
-    };
-
-    // --- New transaction event received ---
-    // The SSE protocol sends each event as:
-    //   data:{"transaction_id":"...","amount":250.50,...}\n\n
-    // The browser parses this and fires onmessage with e.data = the JSON string.
-    es.onmessage = (event: MessageEvent) => {
-      try {
-        const tx: TransactionEvent = JSON.parse(event.data);
-        setTransactions((prev) => {
-          // Prepend the new event (newest first) and cap at MAX_EVENTS.
-          // slice() creates a new array reference, triggering React re-render.
-          const updated = [tx, ...prev];
-          return updated.length > MAX_EVENTS
-            ? updated.slice(0, MAX_EVENTS)
-            : updated;
-        });
-        setTotalCount((prev) => prev + 1);
-      } catch {
-        // Malformed JSON — log and skip. This can happen if the server
-        // sends a heartbeat comment (lines starting with ":").
-        console.warn("Failed to parse transaction event:", event.data);
-      }
-    };
-
-    // --- Connection error (server down, network issue, etc.) ---
-    // The browser's EventSource will fire this on any connection failure.
-    // We implement exponential backoff to avoid hammering the server.
-    es.onerror = () => {
-      es.close();
-      setStatus("disconnected");
-
-      // Exponential backoff: 1s, 2s, 4s, 8s, max 30s
-      const attempt = reconnectAttemptRef.current;
-      const delay = Math.min(1000 * Math.pow(2, attempt), 30000);
-      reconnectAttemptRef.current += 1;
-
-      console.log(
-        `SSE transaction stream disconnected. Reconnecting in ${delay}ms (attempt ${attempt + 1})...`
-      );
-
-      reconnectTimeoutRef.current = setTimeout(connect, delay);
-    };
-  }, []);
-
-  // --- Effect: connect on mount, clean up on unmount ---
-  useEffect(() => {
     connect();
 
     // Cleanup function: runs when the component unmounts or the effect re-runs.
@@ -143,7 +143,7 @@ export function useTransactionStream() {
         clearTimeout(reconnectTimeoutRef.current);
       }
     };
-  }, [connect]);
+  }, []);
 
   return { transactions, status, totalCount };
 }

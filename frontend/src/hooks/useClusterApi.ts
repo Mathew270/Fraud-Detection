@@ -36,8 +36,8 @@ export function useClusterApi() {
       }
       const data: ClusterHealth = await response.json();
       return data;
-    } catch (err: any) {
-      const errMsg = err.message || "An error occurred fetching health";
+    } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : "An error occurred fetching health";
       setError(errMsg);
       console.error(errMsg);
       return null;
@@ -65,9 +65,12 @@ export function useClusterApi() {
         throw new Error(`Failed to scale service ${service}: ${response.statusText}`);
       }
       const data = await response.json();
-      return data.success;
-    } catch (err: any) {
-      const errMsg = err.message || "An error occurred scaling service";
+      if (!data.success) {
+        throw new Error(data.message || "The cluster operation failed");
+      }
+      return true;
+    } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : "An error occurred scaling service";
       setError(errMsg);
       console.error(errMsg);
       return false;
@@ -99,9 +102,12 @@ export function useClusterApi() {
         throw new Error(`Failed to update simulation configuration: ${response.statusText}`);
       }
       const data = await response.json();
-      return data.success;
-    } catch (err: any) {
-      const errMsg = err.message || "An error occurred updating configuration";
+      if (!data.success) {
+        throw new Error(data.message || "The cluster operation failed");
+      }
+      return true;
+    } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : "An error occurred updating configuration";
       setError(errMsg);
       console.error(errMsg);
       return false;

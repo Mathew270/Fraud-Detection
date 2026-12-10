@@ -41,14 +41,17 @@ export function ClusterControls() {
   }, [fetchHealth]);
 
   useEffect(() => {
-    updateHealth();
+    const initialPoll = setTimeout(updateHealth, 0);
     const interval = setInterval(updateHealth, 5000);
-    return () => clearInterval(interval);
+    return () => {
+      clearTimeout(initialPoll);
+      clearInterval(interval);
+    };
   }, [updateHealth]);
 
   // --- Scale handler ---
   const handleScale = async (service: string, currentReplicas: number | null, direction: "up" | "down") => {
-    if (currentReplicas === null) return;
+    if (currentReplicas === null || currentReplicas < 0) return;
     const targetReplicas = direction === "up" ? currentReplicas + 1 : Math.max(0, currentReplicas - 1);
 
     setScalingService(service);
@@ -164,7 +167,7 @@ export function ClusterControls() {
               </button>
               <button
                 className="scale-btn"
-                disabled={scalingService !== null || producerReplicas === null}
+                disabled={scalingService !== null || producerReplicas === null || producerReplicas < 0}
                 onClick={() => handleScale("producer", producerReplicas, "up")}
                 title="Scale Up"
               >
@@ -208,7 +211,7 @@ export function ClusterControls() {
               </button>
               <button
                 className="scale-btn"
-                disabled={scalingService !== null || detectorReplicas === null}
+                disabled={scalingService !== null || detectorReplicas === null || detectorReplicas < 0}
                 onClick={() => handleScale("fraud-detector", detectorReplicas, "up")}
                 title="Scale Up"
               >
