@@ -30,7 +30,7 @@ spring:
   # --- Spring Profiles ---
   # This controls which OrchestratorService implementation Spring uses.
   # "docker" = uses Docker CLI commands to scale containers.
-  # "kubernetes" = (future) uses the K8s API via Fabric8.
+  # "kubernetes" = uses the K8s API via Fabric8.
   # You can override this at runtime with: SPRING_PROFILES_ACTIVE=kubernetes
   profiles:
     active: ${ORCHESTRATOR_PROFILE:docker}

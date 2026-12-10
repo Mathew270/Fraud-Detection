@@ -4,6 +4,7 @@ import io.fabric8.kubernetes.api.model.apps.Deployment;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientBuilder;
 import io.fabric8.kubernetes.client.KubernetesClientException;
+import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -35,8 +36,21 @@ public class KubernetesOrchestratorServiceImpl implements OrchestratorService {
         this.client = new KubernetesClientBuilder().build();
     }
 
+    KubernetesOrchestratorServiceImpl(KubernetesClient client, String namespace) {
+        this.client = client;
+        this.namespace = namespace;
+    }
+
+    @PreDestroy
+    public void close() {
+        client.close();
+    }
+
     @Override
     public String scaleService(String serviceName, int replicas) {
+        if (replicas < 0) {
+            throw new IllegalArgumentException("Replica count must be >= 0");
+        }
         log.info("Scaling Deployment '{}' to {} replicas in namespace '{}'", serviceName, replicas, namespace);
 
         if (getDeployment(serviceName) == null) {
@@ -48,7 +62,7 @@ public class KubernetesOrchestratorServiceImpl implements OrchestratorService {
                     .deployments()
                     .inNamespace(namespace)
                     .withName(serviceName)
-                    .scale(replicas, true);
+                    .scale(replicas, false);
 
             client.apps()
                     .deployments()
@@ -91,9 +105,6 @@ public class KubernetesOrchestratorServiceImpl implements OrchestratorService {
         if (desired == 0) {
             return "STOPPED";
         }
-        if (ready == 0) {
-            return "STOPPED";
-        }
         if (ready < desired) {
             return "DEGRADED";
         }
@@ -118,14 +129,23 @@ public class KubernetesOrchestratorServiceImpl implements OrchestratorService {
         }
 
         int desired = deployment.getSpec().getReplicas() == null ? 1 : deployment.getSpec().getReplicas();
+        if (desired != replicas || deployment.getStatus() == null) {
+            return false;
+        }
+        Long generation = deployment.getMetadata() == null ? null : deployment.getMetadata().getGeneration();
+        Long observedGeneration = deployment.getStatus().getObservedGeneration();
+        if (generation != null && (observedGeneration == null || observedGeneration < generation)) {
+            return false;
+        }
         int ready = 0;
         if (deployment.getStatus() != null && deployment.getStatus().getReadyReplicas() != null) {
             ready = deployment.getStatus().getReadyReplicas();
         }
 
         if (replicas == 0) {
-            return desired == 0;
+            Integer actual = deployment.getStatus().getReplicas();
+            return (actual == null || actual == 0) && ready == 0;
         }
-        return desired == replicas && ready >= replicas;
+        return ready >= replicas;
     }
 }
