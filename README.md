@@ -53,4 +53,16 @@ Monitor the health and data flow using these local web UIs:
 - **Grafana Dashboards:** [http://localhost:3000](http://localhost:3000) (Login: `admin` / `admin`)
 
 ---
-**Status:** **Core Pipeline & Gateway Integration Complete (Phase 2).** Currently preparing final Kubernetes deployment manifests (Phase 3).
+**Status:** Docker Compose and Minikube deployment configurations are implemented, including Kubernetes API scaling through Fabric8. See the [Minikube guide](documentation/kubernetes_migration.md) for deployment and [testing guide](documentation/testing.md) for verification commands. A passing local build does not verify a live cluster deployment.
+
+## Kubernetes control flow
+
+The browser sends HTTP/REST requests to the API Gateway. The gateway calls the
+Cluster Controller over gRPC on port `9095`. With the `kubernetes` Spring profile,
+the controller uses Fabric8 to make HTTPS/REST requests to the Kubernetes API;
+Kubernetes API calls do not use gRPC. The `docker` profile remains the default
+for Docker Compose.
+
+See [controller behavior](documentation/cluster_controller.md),
+[Kubernetes resources and RBAC](documentation/kubernetes_resources.md), and
+[frontend development and tests](frontend/README.md).

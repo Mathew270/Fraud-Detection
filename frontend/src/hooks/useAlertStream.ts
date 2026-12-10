@@ -13,7 +13,7 @@
 //     a full nested transaction object and is more expensive to store.
 // =============================================================================
 
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef } from "react";
 import type { AlertEvent, ConnectionStatus } from "../types/events";
 
 /** Maximum number of alerts to keep in the browser's memory. */
@@ -32,59 +32,61 @@ const SSE_URL = "/api/sse/alerts";
  */
 export function useAlertStream() {
   const [alerts, setAlerts] = useState<AlertEvent[]>([]);
-  const [status, setStatus] = useState<ConnectionStatus>("disconnected");
+  const [status, setStatus] = useState<ConnectionStatus>("reconnecting");
   const [totalAlerts, setTotalAlerts] = useState(0);
 
   const eventSourceRef = useRef<EventSource | null>(null);
   const reconnectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reconnectAttemptRef = useRef(0);
 
-  const connect = useCallback(() => {
-    if (eventSourceRef.current) {
-      eventSourceRef.current.close();
+  useEffect(() => {
+    function connect() {
+      if (eventSourceRef.current) {
+        eventSourceRef.current.close();
+      }
+
+      const es = new EventSource(SSE_URL);
+      eventSourceRef.current = es;
+
+      es.onopen = () => {
+        setStatus("connected");
+        reconnectAttemptRef.current = 0;
+      };
+
+      es.onmessage = (event: MessageEvent) => {
+        try {
+          const alert: AlertEvent = JSON.parse(event.data);
+          setAlerts((prev) => {
+            const updated = [alert, ...prev];
+            return updated.length > MAX_ALERTS
+              ? updated.slice(0, MAX_ALERTS)
+              : updated;
+          });
+          setTotalAlerts((prev) => prev + 1);
+        } catch {
+          console.warn("Failed to parse alert event:", event.data);
+        }
+      };
+
+      es.onerror = () => {
+        es.close();
+        setStatus("disconnected");
+
+        const attempt = reconnectAttemptRef.current;
+        const delay = Math.min(1000 * Math.pow(2, attempt), 30000);
+        reconnectAttemptRef.current += 1;
+
+        console.log(
+          `SSE alert stream disconnected. Reconnecting in ${delay}ms (attempt ${attempt + 1})...`
+        );
+
+        reconnectTimeoutRef.current = setTimeout(() => {
+          setStatus("reconnecting");
+          connect();
+        }, delay);
+      };
     }
 
-    setStatus("reconnecting");
-    const es = new EventSource(SSE_URL);
-    eventSourceRef.current = es;
-
-    es.onopen = () => {
-      setStatus("connected");
-      reconnectAttemptRef.current = 0;
-    };
-
-    es.onmessage = (event: MessageEvent) => {
-      try {
-        const alert: AlertEvent = JSON.parse(event.data);
-        setAlerts((prev) => {
-          const updated = [alert, ...prev];
-          return updated.length > MAX_ALERTS
-            ? updated.slice(0, MAX_ALERTS)
-            : updated;
-        });
-        setTotalAlerts((prev) => prev + 1);
-      } catch {
-        console.warn("Failed to parse alert event:", event.data);
-      }
-    };
-
-    es.onerror = () => {
-      es.close();
-      setStatus("disconnected");
-
-      const attempt = reconnectAttemptRef.current;
-      const delay = Math.min(1000 * Math.pow(2, attempt), 30000);
-      reconnectAttemptRef.current += 1;
-
-      console.log(
-        `SSE alert stream disconnected. Reconnecting in ${delay}ms (attempt ${attempt + 1})...`
-      );
-
-      reconnectTimeoutRef.current = setTimeout(connect, delay);
-    };
-  }, []);
-
-  useEffect(() => {
     connect();
     return () => {
       if (eventSourceRef.current) {
@@ -94,7 +96,7 @@ export function useAlertStream() {
         clearTimeout(reconnectTimeoutRef.current);
       }
     };
-  }, [connect]);
+  }, []);
 
   return { alerts, status, totalAlerts };
 }

@@ -1,0 +1,31 @@
+# =============================================================================
+# Dockerfile.k8s - Kubernetes runtime image for the Cluster Controller.
+#
+# Unlike the Docker Compose image, this image does not install Docker CLI or
+# mount /var/run/docker.sock. In Kubernetes, scaling is performed through the
+# Kubernetes API using the pod's ServiceAccount and RBAC permissions.
+# =============================================================================
+
+FROM eclipse-temurin:17-jdk AS builder
+
+WORKDIR /build
+
+COPY gradlew gradlew.bat ./
+COPY gradle/ gradle/
+COPY build.gradle settings.gradle ./
+
+RUN chmod +x gradlew && ./gradlew dependencies --no-daemon
+
+COPY src/ src/
+
+RUN ./gradlew bootJar --no-daemon -x test
+
+FROM eclipse-temurin:17-jre
+
+WORKDIR /app
+
+COPY --from=builder /build/build/libs/*.jar app.jar
+
+EXPOSE 9095
+
+ENTRYPOINT ["java", "-jar", "app.jar"]

@@ -11,8 +11,8 @@ package com.frauddetection.cluster_controller.orchestrator;
 //     - Different implementations define HOW to do it (Docker vs Kubernetes).
 //
 // WHY DO WE NEED THIS?
-//   Right now, our system runs on Docker Compose. But in the future, we plan
-//   to migrate to Kubernetes. Without this interface, switching would mean
+//   The system supports Docker Compose and Kubernetes profiles.
+//   Without this interface, switching orchestration backends would mean
 //   rewriting every class that touches Docker. With it, we just swap ONE
 //   implementation and everything else stays the same.
 //
@@ -26,16 +26,16 @@ package com.frauddetection.cluster_controller.orchestrator;
 //     → Spring creates DockerOrchestratorServiceImpl
 //
 //   application.yml:  spring.profiles.active: kubernetes
-//     → Spring creates KubernetesOrchestratorServiceImpl (future)
+//     → Spring creates KubernetesOrchestratorServiceImpl
 // =============================================================================
 public interface OrchestratorService {
 
     /**
-     * Scale a specific Docker Compose service to the desired number of replicas.
+     * Scale a Docker Compose service or Kubernetes Deployment to the desired number of replicas.
      *
-     * @param serviceName The name of the service as defined in docker-compose.yml
+     * @param serviceName The Docker Compose service or Kubernetes Deployment name
      *                    (e.g., "producer", "fraud-detector").
-     * @param replicas    The target number of running containers.
+     * @param replicas    The target number of replicas.
      * @return A human-readable result message describing what happened.
      * @throws Exception if the scaling command fails (e.g., Docker is not running).
      */
@@ -45,14 +45,14 @@ public interface OrchestratorService {
      * Get the number of currently running containers for a specific service.
      *
      * @param serviceName The name of the service to inspect.
-     * @return The count of containers in the "running" state.
+     * @return Running containers for Docker, ready replicas for Kubernetes.
      * @throws Exception if the health check command fails.
      */
     int getRunningCount(String serviceName) throws Exception;
 
     /**
      * Get a status string describing the overall health of a service.
-     * Possible return values: "HEALTHY", "DEGRADED", "STOPPED".
+     * Possible return values: "HEALTHY", "DEGRADED", "STOPPED", "UNKNOWN".
      *
      * @param serviceName The name of the service to inspect.
      * @return A status string.

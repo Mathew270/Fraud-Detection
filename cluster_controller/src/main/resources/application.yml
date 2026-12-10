@@ -30,7 +30,7 @@ spring:
   # --- Spring Profiles ---
   # This controls which OrchestratorService implementation Spring uses.
   # "docker" = uses Docker CLI commands to scale containers.
-  # "kubernetes" = (future) uses the K8s API via Fabric8.
+  # "kubernetes" = uses the K8s API via Fabric8.
   # You can override this at runtime with: SPRING_PROFILES_ACTIVE=kubernetes
   profiles:
     active: ${ORCHESTRATOR_PROFILE:docker}
@@ -50,6 +50,11 @@ cluster:
   # This is needed because we run `docker compose` CLI commands to scale services.
   # Inside Docker, this will be mounted as a volume from the host.
   compose-project-dir: ${COMPOSE_PROJECT_DIR:/app/project}
+
+  # Namespace used by the Kubernetes orchestrator profile.
+  # Minikube injects this from the pod metadata at runtime.
+  kubernetes:
+    namespace: ${KUBERNETES_NAMESPACE:default}
 
   # The list of services that the controller is allowed to scale.
   # This acts as a safety guard — if someone tries to scale "kafka" or "redis"

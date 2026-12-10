@@ -237,3 +237,14 @@ docker exec prometheus nslookup producer
 - Check that `grafana/provisioning/datasources/` contains a YAML file pointing to `http://prometheus:9090`
 - Verify `grafana/dashboards/fraud-detection.json` exists and is valid JSON
 - Check Grafana logs: `docker compose logs grafana`
+
+## Kubernetes monitoring
+
+In Minikube, `k8s/04-monitoring.yaml` replaces Compose DNS discovery with
+Kubernetes pod discovery. Prometheus uses its own ServiceAccount and namespace
+Role from `k8s/01-rbac.yaml` to read annotated Pods. It scrapes every worker Pod
+directly so replica scaling preserves independent counter series. The bundled
+scrape configuration targets the `default` namespace; update it and RBAC when
+adapting the stack to another namespace. See
+[Kubernetes resources](kubernetes_resources.md) for annotations and
+[testing](testing.md) for live verification.

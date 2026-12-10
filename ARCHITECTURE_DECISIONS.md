@@ -74,7 +74,7 @@ Instead of a single server trying to do everything, the workload is distributed 
 
 **The Decision:** Implement **Role-Based Access Control (RBAC)** to strictly limit the Backend's power.
 
-**Justification:** To avoid the security risk of a "God-mode" pod, the backend is assigned a specific **ServiceAccount** and a **Role**. This Role only grants permission to `patch` the `replicas` of specific worker deployments. It cannot delete databases, change networking, or touch system-critical components, successfully mirroring the **Principle of Least Privilege**.
+**Justification:** To avoid the security risk of a "God-mode" pod, the backend is assigned a specific **ServiceAccount** and a **Role**. This Role grants Deployment read/watch access and `get`, `update`, and `patch` access to the `deployments/scale` subresource only for `producer` and `fraud-detector`. It cannot delete databases, change networking, or touch system-critical components, successfully mirroring the **Principle of Least Privilege**.
 
 ---
 
@@ -136,3 +136,28 @@ Instead of a single server trying to do everything, the workload is distributed 
 **Justification:** 
 - **True Observability:** Relying on static DNS round-robin scraping creates "blind spots," as only one random replica is monitored at any given scrape interval. 
 - **Math Parity:** DNS service discovery dynamically queries the internal Docker DNS server to extract the unique IP addresses of *all* active container replicas, instructing Prometheus to spawn dedicated, concurrent scrape targets for each container. This completely eliminates the PromQL "Counter Reset" illusion and provides true, granular metrics reporting across the entire horizontally scaled cluster.
+
+---
+
+### Decision 15: Profile-based orchestration and protocol boundaries
+
+**Context:** The same dashboard needs to manage workers in Docker Compose and
+Minikube without exposing either orchestrator directly to the browser.
+
+**The Decision:** Keep the browser-to-gateway API as HTTP/REST and the
+gateway-to-controller API as gRPC. Select `DockerOrchestratorServiceImpl` with
+Spring's `docker` profile or `KubernetesOrchestratorServiceImpl` with the
+`kubernetes` profile. The Kubernetes implementation uses Fabric8 7.8.0 over
+HTTPS/REST with a ServiceAccount. RBAC permits reading Deployments and updating
+only the `producer` and `fraud-detector` `deployments/scale` resources.
+
+**Justification:** Both implementations share `OrchestratorService`, keeping the
+gateway independent of orchestration credentials and client libraries. Scaling
+success waits for observed Deployment status and the requested ready count;
+scaling to zero waits for reported replica counters to reach zero. A 30-second
+readiness timeout yields a failed operation rather than an early success.
+These behaviors have regression coverage using mocked Kubernetes clients;
+separate live-cluster checks verify permissions and deployment behavior.
+
+See [controller documentation](documentation/cluster_controller.md) and
+[testing](documentation/testing.md).

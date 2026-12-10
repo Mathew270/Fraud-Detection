@@ -1,0 +1,286 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: producer
+spec:
+  type: ClusterIP
+  selector:
+    app: producer
+  ports:
+    - name: metrics
+      port: 8000
+      targetPort: 8000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: producer
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: producer
+  template:
+    metadata:
+      labels:
+        app: producer
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: "/metrics"
+        prometheus.io/port: "8000"
+    spec:
+      initContainers:
+        - name: wait-for-kafka-and-redis
+          image: busybox:1.36
+          command:
+            - sh
+            - -c
+            - until nc -z -w 2 kafka 9092; do sleep 2; done; until nc -z -w 2 redis 6379; do sleep 2; done
+      containers:
+        - name: producer
+          image: fraud-detection-workers:local
+          imagePullPolicy: Never
+          command: ["python", "-u", "producer.py"]
+          ports:
+            - name: metrics
+              containerPort: 8000
+          env:
+            - name: KAFKA_BOOTSTRAP_SERVERS
+              value: kafka:9092
+            - name: REDIS_HOST
+              value: redis
+            - name: REDIS_PORT
+              value: "6379"
+            - name: PRODUCER_METRICS_PORT
+              value: "8000"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fraud-detector
+spec:
+  type: ClusterIP
+  selector:
+    app: fraud-detector
+  ports:
+    - name: metrics
+      port: 8002
+      targetPort: 8002
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fraud-detector
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: fraud-detector
+  template:
+    metadata:
+      labels:
+        app: fraud-detector
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: "/metrics"
+        prometheus.io/port: "8002"
+    spec:
+      initContainers:
+        - name: wait-for-kafka-and-redis
+          image: busybox:1.36
+          command:
+            - sh
+            - -c
+            - until nc -z -w 2 kafka 9092; do sleep 2; done; until nc -z -w 2 redis 6379; do sleep 2; done
+      containers:
+        - name: fraud-detector
+          image: fraud-detection-workers:local
+          imagePullPolicy: Never
+          command: ["python", "-u", "fraud_detector.py"]
+          ports:
+            - name: metrics
+              containerPort: 8002
+          env:
+            - name: KAFKA_BOOTSTRAP_SERVERS
+              value: kafka:9092
+            - name: REDIS_HOST
+              value: redis
+            - name: REDIS_PORT
+              value: "6379"
+            - name: DETECTOR_METRICS_PORT
+              value: "8002"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sse-stream
+spec:
+  type: ClusterIP
+  selector:
+    app: sse-stream
+  ports:
+    - name: http
+      port: 8085
+      targetPort: 8085
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sse-stream
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: sse-stream
+  template:
+    metadata:
+      labels:
+        app: sse-stream
+    spec:
+      initContainers:
+        - name: wait-for-kafka
+          image: busybox:1.36
+          command: ["sh", "-c", "until nc -z -w 2 kafka 9092; do sleep 2; done"]
+      containers:
+        - name: sse-stream
+          image: fraud-detection-sse-stream:local
+          imagePullPolicy: Never
+          ports:
+            - name: http
+              containerPort: 8085
+          env:
+            - name: KAFKA_BOOTSTRAP_SERVERS
+              value: kafka:9092
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cluster-controller
+spec:
+  type: ClusterIP
+  selector:
+    app: cluster-controller
+  ports:
+    - name: grpc
+      port: 9095
+      targetPort: 9095
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cluster-controller
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: cluster-controller
+  template:
+    metadata:
+      labels:
+        app: cluster-controller
+    spec:
+      serviceAccountName: cluster-controller
+      initContainers:
+        - name: wait-for-redis
+          image: busybox:1.36
+          command: ["sh", "-c", "until nc -z -w 2 redis 6379; do sleep 2; done"]
+      containers:
+        - name: cluster-controller
+          image: fraud-detection-cluster-controller:local
+          imagePullPolicy: Never
+          ports:
+            - name: grpc
+              containerPort: 9095
+          env:
+            - name: REDIS_HOST
+              value: redis
+            - name: REDIS_PORT
+              value: "6379"
+            - name: ORCHESTRATOR_PROFILE
+              value: kubernetes
+            - name: KUBERNETES_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api-gateway
+spec:
+  type: ClusterIP
+  selector:
+    app: api-gateway
+  ports:
+    - name: http
+      port: 8090
+      targetPort: 8090
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api-gateway
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: api-gateway
+  template:
+    metadata:
+      labels:
+        app: api-gateway
+    spec:
+      initContainers:
+        - name: wait-for-app-services
+          image: busybox:1.36
+          command:
+            - sh
+            - -c
+            - until nc -z -w 2 sse-stream 8085; do sleep 2; done; until nc -z -w 2 cluster-controller 9095; do sleep 2; done
+      containers:
+        - name: api-gateway
+          image: fraud-detection-api-gateway:local
+          imagePullPolicy: Never
+          ports:
+            - name: http
+              containerPort: 8090
+          env:
+            - name: SSE_STREAM_URI
+              value: http://sse-stream:8085
+            - name: CLUSTER_CONTROLLER_GRPC_ADDRESS
+              value: static://cluster-controller:9095
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: dashboard-ui
+spec:
+  type: ClusterIP
+  selector:
+    app: dashboard-ui
+  ports:
+    - name: http
+      port: 80
+      targetPort: 80
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dashboard-ui
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: dashboard-ui
+  template:
+    metadata:
+      labels:
+        app: dashboard-ui
+    spec:
+      containers:
+        - name: dashboard-ui
+          image: fraud-detection-dashboard-ui:local
+          imagePullPolicy: Never
+          ports:
+            - name: http
+              containerPort: 80

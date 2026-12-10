@@ -1,0 +1,407 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus-config
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: 5s
+      evaluation_interval: 5s
+
+    scrape_configs:
+      - job_name: "kubernetes-pods"
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces:
+              names:
+                - default
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
+            action: keep
+            regex: true
+          - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_path]
+            action: replace
+            target_label: __metrics_path__
+            regex: (.+)
+          - source_labels: [__address__, __meta_kubernetes_pod_annotation_prometheus_io_port]
+            action: replace
+            regex: ([^:]+)(?::\d+)?;(\d+)
+            replacement: $1:$2
+            target_label: __address__
+          - source_labels: [__meta_kubernetes_pod_label_app]
+            action: replace
+            target_label: job
+          - source_labels: [__meta_kubernetes_namespace]
+            action: replace
+            target_label: kubernetes_namespace
+          - source_labels: [__meta_kubernetes_pod_name]
+            action: replace
+            target_label: kubernetes_pod_name
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-datasource
+data:
+  datasource.yml: |
+    apiVersion: 1
+
+    datasources:
+      - name: Prometheus
+        type: prometheus
+        access: proxy
+        url: http://prometheus:9090
+        uid: prometheus
+        isDefault: true
+        editable: true
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-dashboard-provider
+data:
+  dashboards.yml: |
+    apiVersion: 1
+
+    providers:
+      - name: "Fraud Detection Dashboards"
+        orgId: 1
+        folder: ""
+        type: file
+        disableDeletion: false
+        editable: true
+        updateIntervalSeconds: 10
+        options:
+          path: /var/lib/grafana/dashboards
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-dashboards
+data:
+  backend-ops.json: |
+    {
+      "annotations": { "list": [] },
+      "editable": true,
+      "graphTooltip": 1,
+      "links": [],
+      "panels": [
+        {
+          "id": 1,
+          "title": "Pipeline Throughput",
+          "description": "Produced vs processed transactions per second. These should stay close when the pipeline is keeping up.",
+          "type": "timeseries",
+          "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": {
+            "defaults": { "color": { "mode": "palette-classic" }, "unit": "reqps", "custom": { "fillOpacity": 12, "lineWidth": 2, "spanNulls": false } },
+            "overrides": []
+          },
+          "targets": [
+            { "expr": "sum(rate(producer_transactions_produced_total[1m]))", "legendFormat": "produced", "refId": "A" },
+            { "expr": "sum(rate(detector_transactions_processed_total[1m]))", "legendFormat": "processed", "refId": "B" }
+          ]
+        },
+        {
+          "id": 2,
+          "title": "Detector Latency p95",
+          "description": "95th percentile time spent evaluating a transaction, including Redis state checks.",
+          "type": "timeseries",
+          "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": {
+            "defaults": { "color": { "fixedColor": "#7c3aed", "mode": "fixed" }, "unit": "s", "custom": { "fillOpacity": 10, "lineWidth": 2, "spanNulls": false } },
+            "overrides": []
+          },
+          "targets": [
+            { "expr": "histogram_quantile(0.95, sum(rate(detector_evaluation_duration_seconds_bucket[5m])) by (le))", "legendFormat": "p95 latency", "refId": "A" }
+          ]
+        },
+        {
+          "id": 3,
+          "title": "Producer Errors (5m)",
+          "description": "Kafka delivery failures in the last 5 minutes. This should normally be zero.",
+          "type": "stat",
+          "gridPos": { "h": 6, "w": 8, "x": 0, "y": 8 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "orientation": "auto", "text": {}, "colorMode": "background", "graphMode": "none" },
+          "fieldConfig": {
+            "defaults": { "color": { "mode": "thresholds" }, "unit": "short", "decimals": 0, "thresholds": { "mode": "absolute", "steps": [{ "color": "#16a34a", "value": null }, { "color": "#dc2626", "value": 1 }] } },
+            "overrides": []
+          },
+          "targets": [
+            { "expr": "sum(increase(producer_errors_total[5m]))", "legendFormat": "errors", "refId": "A" }
+          ]
+        },
+        {
+          "id": 4,
+          "title": "Redis Memory Used",
+          "description": "Current Redis memory footprint for detector state.",
+          "type": "stat",
+          "gridPos": { "h": 6, "w": 8, "x": 8, "y": 8 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "orientation": "auto", "text": {}, "colorMode": "value", "graphMode": "area" },
+          "fieldConfig": { "defaults": { "color": { "fixedColor": "#0891b2", "mode": "fixed" }, "unit": "bytes", "decimals": 1 }, "overrides": [] },
+          "targets": [
+            { "expr": "redis_memory_used_bytes", "legendFormat": "memory", "refId": "A" }
+          ]
+        },
+        {
+          "id": 5,
+          "title": "Redis Connected Clients",
+          "description": "Current client connections to Redis.",
+          "type": "stat",
+          "gridPos": { "h": 6, "w": 8, "x": 16, "y": 8 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "orientation": "auto", "text": {}, "colorMode": "value", "graphMode": "area" },
+          "fieldConfig": { "defaults": { "color": { "fixedColor": "#ea580c", "mode": "fixed" }, "unit": "short", "decimals": 0 }, "overrides": [] },
+          "targets": [
+            { "expr": "redis_connected_clients", "legendFormat": "clients", "refId": "A" }
+          ]
+        }
+      ],
+      "refresh": "5s",
+      "schemaVersion": 39,
+      "tags": ["fraud-detection", "backend", "ops", "kubernetes"],
+      "templating": { "list": [] },
+      "time": { "from": "now-15m", "to": "now" },
+      "timepicker": {},
+      "timezone": "browser",
+      "title": "Backend Operations",
+      "uid": "backend-ops",
+      "version": 1
+    }
+  transaction-analytics.json: |
+    {
+      "annotations": { "list": [] },
+      "editable": true,
+      "graphTooltip": 1,
+      "links": [],
+      "panels": [
+        {
+          "id": 1,
+          "title": "Incoming Transaction Rate",
+          "description": "Transactions generated per second across all producer replicas.",
+          "type": "timeseries",
+          "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": {
+            "defaults": { "color": { "fixedColor": "#2563eb", "mode": "fixed" }, "unit": "reqps", "custom": { "fillOpacity": 15, "lineWidth": 2, "spanNulls": false } },
+            "overrides": []
+          },
+          "targets": [
+            { "expr": "sum(rate(producer_transactions_produced_total[1m]))", "legendFormat": "txn/s", "refId": "A" }
+          ]
+        },
+        {
+          "id": 2,
+          "title": "Detector Outcomes",
+          "description": "Transactions classified by the fraud detector per second.",
+          "type": "timeseries",
+          "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "fieldConfig": {
+            "defaults": { "color": { "mode": "palette-classic" }, "unit": "reqps", "custom": { "fillOpacity": 18, "lineWidth": 2, "spanNulls": false } },
+            "overrides": []
+          },
+          "targets": [
+            { "expr": "sum by (outcome) (rate(detector_transactions_processed_total[1m]))", "legendFormat": "{{outcome}}", "refId": "A" }
+          ]
+        },
+        {
+          "id": 3,
+          "title": "Fraud Rate (5m)",
+          "description": "Share of processed transactions flagged as fraud over the last 5 minutes.",
+          "type": "stat",
+          "gridPos": { "h": 7, "w": 8, "x": 0, "y": 8 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "orientation": "auto", "text": {}, "colorMode": "background", "graphMode": "area" },
+          "fieldConfig": {
+            "defaults": { "color": { "mode": "thresholds" }, "unit": "percentunit", "decimals": 1, "min": 0, "max": 1, "thresholds": { "mode": "absolute", "steps": [{ "color": "#16a34a", "value": null }, { "color": "#f59e0b", "value": 0.1 }, { "color": "#dc2626", "value": 0.25 }] } },
+            "overrides": []
+          },
+          "targets": [
+            { "expr": "sum(rate(detector_transactions_processed_total{outcome=\"fraud\"}[5m])) / clamp_min(sum(rate(detector_transactions_processed_total[5m])), 0.001)", "legendFormat": "fraud rate", "refId": "A" }
+          ]
+        },
+        {
+          "id": 4,
+          "title": "Fraud Reasons (15m)",
+          "description": "Fraud alerts grouped by the rule that triggered them over the last 15 minutes.",
+          "type": "piechart",
+          "gridPos": { "h": 7, "w": 16, "x": 8, "y": 8 },
+          "datasource": { "type": "prometheus", "uid": "prometheus" },
+          "options": { "pieType": "donut", "displayLabels": ["name", "percent"], "legend": { "displayMode": "table", "placement": "right", "values": ["value", "percent"] } },
+          "fieldConfig": { "defaults": { "color": { "mode": "palette-classic" }, "unit": "short", "decimals": 0 }, "overrides": [] },
+          "targets": [
+            { "expr": "sum by (reason) (increase(detector_fraud_reasons_total[15m]))", "legendFormat": "{{reason}}", "refId": "A" }
+          ]
+        }
+      ],
+      "refresh": "5s",
+      "schemaVersion": 39,
+      "tags": ["fraud-detection", "transactions", "analytics", "kubernetes"],
+      "templating": { "list": [] },
+      "time": { "from": "now-30m", "to": "now" },
+      "timepicker": {},
+      "timezone": "browser",
+      "title": "Transaction Analytics",
+      "uid": "transaction-analytics",
+      "version": 1
+    }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis-exporter
+spec:
+  type: ClusterIP
+  selector:
+    app: redis-exporter
+  ports:
+    - name: metrics
+      port: 9121
+      targetPort: 9121
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis-exporter
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: redis-exporter
+  template:
+    metadata:
+      labels:
+        app: redis-exporter
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: "/metrics"
+        prometheus.io/port: "9121"
+    spec:
+      initContainers:
+        - name: wait-for-redis
+          image: busybox:1.36
+          command: ["sh", "-c", "until nc -z redis 6379; do sleep 2; done"]
+      containers:
+        - name: redis-exporter
+          image: oliver006/redis_exporter:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: metrics
+              containerPort: 9121
+          env:
+            - name: REDIS_ADDR
+              value: redis://redis:6379
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: prometheus
+spec:
+  type: ClusterIP
+  selector:
+    app: prometheus
+  ports:
+    - name: http
+      port: 9090
+      targetPort: 9090
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prometheus
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: prometheus
+  template:
+    metadata:
+      labels:
+        app: prometheus
+    spec:
+      serviceAccountName: prometheus
+      containers:
+        - name: prometheus
+          image: prom/prometheus:latest
+          imagePullPolicy: IfNotPresent
+          args:
+            - --config.file=/etc/prometheus/prometheus.yml
+            - --storage.tsdb.path=/prometheus
+          ports:
+            - name: http
+              containerPort: 9090
+          volumeMounts:
+            - name: prometheus-config
+              mountPath: /etc/prometheus/prometheus.yml
+              subPath: prometheus.yml
+      volumes:
+        - name: prometheus-config
+          configMap:
+            name: prometheus-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: grafana
+spec:
+  type: ClusterIP
+  selector:
+    app: grafana
+  ports:
+    - name: http
+      port: 3000
+      targetPort: 3000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: grafana
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: grafana
+  template:
+    metadata:
+      labels:
+        app: grafana
+    spec:
+      initContainers:
+        - name: wait-for-prometheus
+          image: busybox:1.36
+          command: ["sh", "-c", "until nc -z prometheus 9090; do sleep 2; done"]
+      containers:
+        - name: grafana
+          image: grafana/grafana:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 3000
+          env:
+            - name: GF_SECURITY_ADMIN_USER
+              value: admin
+            - name: GF_SECURITY_ADMIN_PASSWORD
+              value: admin
+          volumeMounts:
+            - name: grafana-datasource
+              mountPath: /etc/grafana/provisioning/datasources/datasource.yml
+              subPath: datasource.yml
+            - name: grafana-dashboard-provider
+              mountPath: /etc/grafana/provisioning/dashboards/dashboards.yml
+              subPath: dashboards.yml
+            - name: grafana-dashboards
+              mountPath: /var/lib/grafana/dashboards
+      volumes:
+        - name: grafana-datasource
+          configMap:
+            name: grafana-datasource
+        - name: grafana-dashboard-provider
+          configMap:
+            name: grafana-dashboard-provider
+        - name: grafana-dashboards
+          configMap:
+            name: grafana-dashboards

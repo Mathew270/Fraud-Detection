@@ -246,3 +246,13 @@ Infrastructure services (`kafka`, `redis`, `prometheus`, `grafana`, etc.) do hav
 | `producer:8000` | Producer metrics | Prometheus |
 | `fraud-detector:8002` | Detector metrics | Prometheus |
 | `redis-exporter:9121` | Redis metrics | Prometheus |
+
+## Kubernetes alternative
+
+The Compose topology in this guide remains supported with the controller's
+`docker` profile. Minikube resources are implemented in `k8s/`, with the
+`kubernetes` profile using Fabric8 HTTPS/REST calls instead of Docker CLI scaling.
+Use the [Minikube guide](kubernetes_migration.md) for images and startup commands,
+[Kubernetes resources](kubernetes_resources.md) for Services/RBAC, and
+[testing](testing.md) for checks. Kubernetes exposes the demo through
+`kubectl port-forward` rather than Compose host port mappings.
