@@ -182,3 +182,20 @@ changes by Spring profile:
 Prometheus still scrapes `/metrics`, but it now discovers Pods through the
 Kubernetes API. Scraping Pods directly keeps per-replica metrics accurate when
 workers scale up and down.
+
+## Verification and troubleshooting
+
+The gateway-to-controller connection uses gRPC. The controller-to-Kubernetes
+connection uses HTTPS/REST through Fabric8, authorized by its ServiceAccount
+and the rules in `k8s/01-rbac.yaml`.
+
+Before applying manifests, verify `kubectl config current-context` points to the
+intended cluster. With that cluster running, use
+`kubectl apply --dry-run=server -f k8s/` to validate the manifests without deployment.
+
+Scaling success waits for the current observed generation and ready replicas;
+scale-to-zero waits for reported actual/ready counters to become zero. A
+30-second readiness timeout reports failure but leaves the desired count set,
+so Kubernetes may finish the operation later. See
+[controller behavior](cluster_controller.md) and [testing](testing.md) for
+regression tests, RBAC checks, and editor import troubleshooting.

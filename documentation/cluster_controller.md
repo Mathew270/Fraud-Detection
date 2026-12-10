@@ -1,162 +1,115 @@
-# Cluster Controller: Component Roles & Containerisation Strategy
+# Cluster Controller
 
-This guide provides a comprehensive breakdown of the `cluster_controller` microservice architecture, details the procedure for containerising it within a Docker Compose environment, and presents a strategic roadmap for your eventual migration to Kubernetes.
+The Java 17 Spring Boot controller handles `ScaleWorker`,
+`UpdateSimulationConfig`, and `GetClusterHealth` gRPC calls on port `9095`.
+The API Gateway translates the browser's HTTP/REST requests into these RPCs.
 
----
-
-## 1. Project Component Roles
-
-The `cluster_controller` is the control plane ("brain") of the fraud detection system. It provides a high-throughput, low-latency gRPC interface that translates administrative decisions (scaling, updating transaction simulator parameters) into runtime operations.
-
-Here is the role of each component in the codebase:
+## Components and protocols
 
 ```mermaid
-graph TD
-    Client[gRPC Clients / API Gateway] -->|gRPC Requests: Port 9095| ClusterService[ClusterServiceImpl.java]
-    
-    subgraph cluster_controller [Cluster Controller Service]
-        ClusterService -->|1. Scaling & Health Checks| OrchestratorService[OrchestratorService.java Interface]
-        ClusterService -->|2. Broadcast Configs| ConfigPublisher[SimulationConfigPublisher.java]
-        
-        OrchestratorService -->|Spring Profile: docker| DockerOrchestrator[DockerOrchestratorServiceImpl.java]
-        OrchestratorService -.->|Spring Profile: kubernetes| K8sOrchestrator["KubernetesOrchestratorServiceImpl.java (Future)"]
-        
-        DockerOrchestrator -->|ProcessBuilder Runs Shell Commands| DockerCLI[Host Docker CLI & docker compose]
-    end
-    
-    ConfigPublisher -->|Publish JSON Payload| RedisPubSub[(Redis Pub/Sub & persistent store)]
-    RedisPubSub -->|Instantly updates speed/users| PythonWorkers[Python Workers / Replicas]
+flowchart LR
+    Browser -->|HTTP REST| Gateway[API Gateway]
+    Gateway -->|gRPC :9095| RPC[ClusterServiceImpl]
+    RPC --> Orchestrator[OrchestratorService]
+    RPC --> Publisher[SimulationConfigPublisher]
+    Orchestrator -->|docker profile| Docker[DockerOrchestratorServiceImpl]
+    Orchestrator -->|kubernetes profile| K8s[KubernetesOrchestratorServiceImpl]
+    Docker -->|Docker Compose CLI| Daemon[Host Docker daemon]
+    K8s -->|HTTPS REST through Fabric8| API[Kubernetes API Server]
+    Publisher -->|Persist and publish configuration| Redis
 ```
 
-### Class-by-Class Breakdown
+Kubernetes API requests use HTTPS/REST. gRPC is only used between the gateway
+and this controller; the browser and Kubernetes API are not gRPC clients here.
 
-| Package | Class / Interface | Responsibility & Role |
+| Component | Responsibility |
+| :--- | :--- |
+| `ClusterControllerApplication` | Starts Spring and the gRPC server |
+| `ClusterServiceImpl` | Validates scaling requests and delegates all three RPCs |
+| `OrchestratorService` | Defines scaling, replica counts, and service health |
+| `DockerOrchestratorServiceImpl` | Executes Docker Compose commands with `ProcessBuilder` |
+| `KubernetesOrchestratorServiceImpl` | Uses Fabric8 7.8.0 to scale and inspect Deployments |
+| `RedisConfig` | Configures the Redis template |
+| `SimulationConfigPublisher` | Saves `simulation:current-config` and publishes to `simulation-config` |
+
+## Profiles and configuration
+
+| Variable | Default | Purpose |
 | :--- | :--- | :--- |
-| **`com.frauddetection.cluster_controller`** | `ClusterControllerApplication.java` | **Microservice Entry Point**<br>Boots the Spring Boot application, scans the project for configurations, starts the embedded gRPC server on port `9095`, and connects to the Redis network instance. |
-| **`com.frauddetection.cluster_controller.config`** | `RedisConfig.java` | **Connection & Serialization Setup**<br>Registers and configures Spring's `StringRedisTemplate` bean. This ensures all interaction with Redis uses standard UTF-8 string encoding, which is optimal for publishing JSON payloads. |
-| **`com.frauddetection.cluster_controller.service`** | `SimulationConfigPublisher.java` | **Redis Configuration Broadcaster**<br>Serializes dynamic simulator parameters (`num_users`, `speed_multiplier`, `burst_probability`) into JSON and performs two actions:<br>1. **Persistence:** Saves the JSON payload to the Redis key `simulation:current-config` so new containers can fetch it on boot.<br>2. **Real-time Broadcast:** Publishes the payload to the Redis Pub/Sub channel `simulation-config` to instantly update running Python workers on-the-fly without container restarts. |
-| **`com.frauddetection.cluster_controller.orchestrator`** | `OrchestratorService.java` | **Strategy Pattern Abstraction Interface**<br>Defines the technology-agnostic operations for managing the worker containers: `scaleService()`, `getRunningCount()`, and `getServiceStatus()`. This keeps the API implementation decoupled from Docker or Kubernetes. |
-| **`com.frauddetection.cluster_controller.orchestrator`** | `DockerOrchestratorServiceImpl.java` | **Docker Compose Orchestration Engine**<br>The concrete strategy that implements `OrchestratorService`. Active only when the Spring profile is `docker`. It uses Java's native `ProcessBuilder` to execute shell commands (`docker compose up -d --scale ...` and `docker compose ps`) in the directory containing `docker-compose.yml`. |
-| **`com.frauddetection.cluster_controller.grpc`** | `ClusterServiceImpl.java` | **gRPC Request Handler (The Heart)**<br>Exposes three RPC endpoints (`ScaleWorker`, `UpdateSimulationConfig`, `GetClusterHealth`), enforces safety guards (a service whitelist preventing users from scaling infrastructure like Kafka or Redis), validates inputs, and delegates actions to the services above. |
+| `ORCHESTRATOR_PROFILE` | `docker` | Selects the orchestration implementation |
+| `SPRING_PROFILES_ACTIVE` | Unset | Standard Spring override for the active profile |
+| `KUBERNETES_NAMESPACE` | `default` | Namespace read and scaled by Fabric8 |
+| `REDIS_HOST` | `redis` | Redis hostname (`bootRun` sets `localhost`) |
+| `REDIS_PORT` | `6379` | Redis port |
+| `COMPOSE_PROJECT_DIR` | `/app/project` | Compose project directory for the Docker profile |
 
----
+`cluster.scalable-services` allows only `producer` and `fraud-detector`.
+Negative replica counts are rejected. Health responses contain ready replicas;
+an RPC-level health lookup failure returns `-1` replicas and `UNKNOWN`.
 
-## 2. Procedure to Containerise the Cluster Controller
+## Kubernetes scaling
 
-Containerising the Cluster Controller in a local Docker Compose setup is uniquely challenging. Because `DockerOrchestratorServiceImpl` runs standard shell commands (`docker` and `docker compose`) using `ProcessBuilder`, **a default Java container will crash** with a `No such file or directory` exception because it lacks the Docker client and access to the Docker daemon.
+The Kubernetes implementation is active with `@Profile("kubernetes")`.
+`KubernetesClientBuilder` configures Fabric8; inside the Pod it uses the mounted
+ServiceAccount token. The manifests provide the controller's Pod namespace via
+the downward API.
 
-To solve this, we use the **Docker-out-of-Docker (DooD)** pattern.
+For each scale request, the controller:
 
-### Step 1: Create the `Dockerfile`
+1. Checks the target Deployment exists and submits the requested scale through
+   `deployments/scale`, without an additional Fabric8 scale wait.
+2. Waits up to 30 seconds for Deployment status to reflect the current generation
+   and requested desired count. This is a readiness timeout, not a total RPC deadline.
+3. Requires enough ready replicas for nonzero targets. For zero, it waits for
+   reported actual and ready replica counts to reach zero. It does not count
+   terminating Pods individually.
+4. Returns success after this condition passes. API failures or readiness
+   timeouts become `success: false` responses through `ClusterServiceImpl`.
 
-Create a `Dockerfile` under the `/cluster_controller` directory that uses a lightweight JDK base, installs the Docker CLI client, and includes the Docker Compose plugin:
+A timeout does not roll back the requested desired count; Kubernetes may
+continue reconciling it. Inspect the Deployment before retrying.
 
-```dockerfile
-# Use Eclipse Temurin JRE 21 alpine for a minimal footprint
-FROM eclipse-temurin:21-jre-alpine
+Health is `STOPPED` when desired replicas are zero, `DEGRADED` when ready replicas
+are below the desired count, `HEALTHY` when enough replicas are ready, and
+`UNKNOWN` when the Deployment is missing. The client is closed on Spring service
+shutdown with `@PreDestroy`.
 
-# Install Docker CLI and Docker Compose CLI plugin
-RUN apk add --no-cache docker-cli docker-cli-compose bash
+`k8s/01-rbac.yaml` grants Deployment read/watch access and scaling access only
+for the two worker names. The Kubernetes runtime image is
+`cluster_controller/Dockerfile.k8s`; it needs neither Docker CLI nor a socket
+mount. See [Kubernetes resources](kubernetes_resources.md) and the
+[Minikube setup guide](kubernetes_migration.md).
 
-# Set the working directory inside the container
-WORKDIR /app
+## Docker Compose and local development
 
-# Copy the pre-built jar file from Gradle build
-COPY build/libs/cluster_controller-0.0.1-SNAPSHOT.jar app.jar
+The default `docker` profile executes `docker compose up -d --scale ...` and
+uses Compose output for health checks. The Compose runtime image installs the
+Docker CLI and Compose plugin. Its service mounts `/var/run/docker.sock` and
+the project directory so it can manage the host's Compose project.
 
-# Expose the gRPC port
-EXPOSE 9095
+For local development with Redis available on localhost:
 
-# Command to execute the microservice
-ENTRYPOINT ["java", "-jar", "app.jar"]
+```powershell
+cd cluster_controller
+.\gradlew.bat bootRun
 ```
 
-### Step 2: Update the `docker-compose.yml` File
+The `bootRun` task sets the Compose project directory and `REDIS_HOST=localhost`.
+For Kubernetes deployment, build `Dockerfile.k8s` and use the manifests instead;
+those set `ORCHESTRATOR_PROFILE=kubernetes` and `REDIS_HOST=redis`.
 
-Add the `cluster-controller` service block. To allow the containerized Java app to manage your host's Docker daemon, you must mount the host's Docker socket and mount the project's folder containing your compose files:
+## Tests and editor imports
 
-```yaml
-  cluster-controller:
-    build: ./cluster_controller
-    container_name: cluster-controller
-    ports:
-      - "9095:9095"                      # Expose gRPC port to the host
-    environment:
-      - REDIS_HOST=redis
-      - ORCHESTRATOR_PROFILE=docker
-      # Set the working directory for Docker Compose inside the container
-      - COMPOSE_PROJECT_DIR=/app/project
-    volumes:
-      # CRITICAL: Mount host's Docker daemon socket (DooD pattern)
-      - /var/run/docker.sock:/var/run/docker.sock
-      # CRITICAL: Mount the host's project folder containing docker-compose.yml
-      # so that ProcessBuilder can execute compose commands on it
-      - .:/app/project
-    depends_on:
-      redis:
-        condition: service_healthy
+`KubernetesOrchestratorServiceImplTests` covers request submission, readiness
+conditions, stale generations, zero replicas, invalid input, missing Deployments,
+API failures, wait failures, health, and client cleanup. These use mocked clients
+and require no cluster. The application context test uses the Docker profile.
+
+```powershell
+cd cluster_controller
+.\gradlew.bat test bootJar
 ```
 
-> [!WARNING]
-> **Docker-out-of-Docker Path Translation Caveat**
-> When a containerised application runs `docker compose` via `/var/run/docker.sock`, the Docker daemon (running on your host) is the one executing the instructions. When the daemon mounts volumes or builds paths, it evaluates them relative to the **host's file system**, not the controller container's directory structure.
-> For this local DooD setup to work seamlessly, ensure that relative volume bindings inside `docker-compose.yml` (like `./prometheus.yml`) are preserved.
-
----
-
-## 3. Timing and Kubernetes Migration Strategy
-
-Considering your ultimate goal is to migrate to Kubernetes, here is an engineering analysis of when to containerise the controller and why.
-
-### Q1: Can I containerise it now?
-**Yes, but it is currently blocked.**
-You have written the configuration correctly, but because your host's Docker Desktop daemon is currently shut down (as seen when running `docker compose ps`), booting the stack or the containerised controller will fail until you start Docker Desktop.
-
-### Q2: When *should* I containerise it?
-You should containerise it locally **only if** you want to run completely hands-off automated integration tests, or if you need a single-command deploy (`docker compose up`) to spin up your entire local development environment including the controller.
-
-During active feature development, **we strongly advise keeping the Cluster Controller running natively on your host machine** (directly through VS Code, IntelliJ, or Gradle) rather than inside a Docker container.
-* **Instant Recompiles:** Containerising means you have to rebuild the Docker image on every Java code change. Running locally allows instant hot-swaps or rapid Spring Boot restarts.
-* **Native Debugging:** You can easily attach breakpoints, profile JVM memory, and step through ProcessBuilder execution.
-* **Zero Socket Friction:** You avoid writing complex volume mappings and setting file permissions on `/var/run/docker.sock`.
-
-### Q3: Considering the Kubernetes migration, do I only do this change at the end?
-**Absolutely YES.** You should defer the containerisation setup until you migrate the stack to Kubernetes. 
-
-Here is why: **Kubernetes completely breaks the shell-command pattern, making your Docker containerisation code obsolete.**
-
-```mermaid
-graph TD
-    subgraph Local_Docker_DooD [Local Docker (DooD Setup)]
-        Doc[cluster-controller container] -->|1. Mounts| Sock["/var/run/docker.sock (Host Socket)"]
-        Doc -->|2. Requires| Binary["docker & docker-compose client binaries inside image"]
-        Doc -->|3. Execs| Shell["ProcessBuilder runs 'docker compose up'"]
-    end
-    
-    subgraph K8s_Production [Kubernetes (Declarative API Setup)]
-        K8sDoc[cluster-controller pod] -->|1. Standard Image| NoExtra["Standard lightweight JVM image (No Docker client, no socket mounts)"]
-        K8sDoc -->|2. Secures| ServiceAccount["ServiceAccount + RBAC RoleBinding"]
-        K8sDoc -->|3. Calls| K8sAPI["HTTPS REST requests to Kubernetes API Server"]
-    end
-```
-
-#### The Architecture Shifts 180° Under Kubernetes:
-
-1. **No More Shell Commands (`ProcessBuilder`):**
-   In Kubernetes, you do not shell out to execute `kubectl` or `docker compose`. Doing so is a major security risk and highly inefficient. Instead, you use a dedicated Java library—the **Fabric8 Kubernetes Client** or the official **Kubernetes Java SDK**.
-2. **Declarative State Changes:**
-   Instead of launching dynamic processes, the Java code will make an HTTPS REST call to the Kubernetes API server to patch the `spec.replicas` field of a `Deployment` resource. The Kubernetes control plane handles the rest.
-3. **No Sockets, Clean Images:**
-   The controller will *not* need Docker CLI or `/var/run/docker.sock` in its container image. The image will be a standard, secure JVM runtime.
-4. **RBAC Authorization:**
-   Access to the Kubernetes API is secured natively. Your controller pod will be assigned a **ServiceAccount** configured with a **Role** and **RoleBinding** that grants it explicit permission to list/patch Deployments in the namespace.
-
-### Summary Strategy Recommendation
-
-1. **Local Phase (Now):** Continue running `cluster_controller` locally on your host JVM using `COMPOSE_PROJECT_DIR` and `REDIS_HOST=localhost`. It is the fastest, easiest debugging flow.
-2. **Kubernetes Migration Phase (End):**
-   * Write a clean `KubernetesOrchestratorServiceImpl` implementing `OrchestratorService` using the **Fabric8 Kubernetes Client**.
-   * Annotate it with `@Profile("kubernetes")`.
-   * Switch the active profile in `application.yml` to `kubernetes`.
-   * Containerise the Java app using a basic, lightweight `Dockerfile` (no Docker/compose client CLI packages).
-   * Deploy the containerised controller directly to Kubernetes as a Pod, backed by a proper Kubernetes ServiceAccount.
+If the editor reports `The import io.fabric8 cannot be resolved`, first run
+`.\gradlew.bat compileJava --rerun-tasks`. If that succeeds, refresh the Java
+language server's project model. See [testing and troubleshooting](testing.md).

@@ -29,7 +29,8 @@ flowchart TD
     end
     
     SSEStream -->|Consume| Kafka[(Kafka Broker)]
-    ClusterController -->|docker compose scale| DockerDaemon[(Host Docker Daemon)]
+    ClusterController -->|docker profile: Docker Compose CLI| DockerDaemon[(Host Docker Daemon)]
+    ClusterController -->|kubernetes profile: HTTPS REST via Fabric8| KubernetesAPI[Kubernetes API Server]
 ```
 
 ---
@@ -109,3 +110,16 @@ cd api_gateway
 ```
 
 The gateway endpoints will be available at `http://localhost:8090/`.
+
+## Kubernetes protocol boundary
+
+Only the gateway-to-controller link uses gRPC. The controller's `kubernetes`
+profile uses Fabric8 to call the Kubernetes API over HTTPS/REST, authenticated
+with its Pod ServiceAccount. The gateway neither holds Kubernetes credentials
+nor calls the Kubernetes API directly.
+
+The gateway returns the controller's `success` and `message` fields in the REST
+response. An HTTP 200 response can therefore contain `success: false`; the
+frontend API hook treats this as a failed operation and retains the backend
+message in its error state. See the [testing guide](testing.md) for regression
+coverage and commands.

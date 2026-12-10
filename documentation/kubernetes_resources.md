@@ -96,6 +96,31 @@ scale only the worker Deployments through the `deployments/scale` subresource:
 The application also keeps its own whitelist through `cluster.scalable-services`.
 That gives two layers of protection: API-level validation and Kubernetes RBAC.
 
+## Scaling completion and health
+
+The API Gateway sends `ScaleWorker` to the controller over gRPC. Fabric8 then
+updates `deployments/scale` over HTTPS/REST. Only `producer` and `fraud-detector`
+are allowed by the scaling whitelist and RBAC resource names.
+
+After submitting the scale update without Fabric8's additional scale wait, the
+controller waits up to 30 seconds for its Deployment condition. This timeout
+covers the readiness wait, not the total duration of all API requests.
+The condition requires the requested desired count and status from the current
+observed Deployment generation. For nonzero targets, ready replicas must reach
+the requested count. For zero, reported actual and ready replicas must both be
+zero (Kubernetes may omit zero-valued status counters). It does not inspect
+terminating Pods individually. API errors and readiness timeouts are returned
+as failed scaling operations.
+
+Health uses desired and ready replicas: zero desired is `STOPPED`, fewer ready
+than desired is `DEGRADED`, and enough ready replicas is `HEALTHY`. Missing
+Deployments report `UNKNOWN`. The Fabric8 client closes when Spring destroys
+the service.
+
+See [testing.md](testing.md) for mocked API regression tests and live-cluster
+checks. No HorizontalPodAutoscaler is configured; replica changes are requested
+through the dashboard or Kubernetes tooling.
+
 ## Prometheus Pod Scraping
 
 In Docker Compose, Prometheus used Docker DNS service discovery to find worker

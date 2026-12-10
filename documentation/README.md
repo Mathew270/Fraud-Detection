@@ -10,10 +10,11 @@ For a quick-start guide and project overview, see the [main README](../README.md
 
 | Document | What it covers |
 | :--- | :--- |
+| [testing.md](./testing.md) | Local and CI checks, regression coverage, Java import troubleshooting, and live-cluster verification |
 | [workers.md](./workers.md) | Python data-plane: `producer.py`, `fraud_detector.py`, `alert_consumer.py`, `redis_listener.py`, `transaction_generator.py`, `config.py` |
 | [sse_stream.md](./sse_stream.md) | Java Spring WebFlux SSE proxy: Kafka consumers, Reactor Sinks, SSE endpoints, data models |
 | [api_gateway.md](./api_gateway.md) | Java Spring Cloud Gateway: REST-to-gRPC translation, reactive reverse proxy, global CORS |
-| [cluster_controller.md](./cluster_controller.md) | Java gRPC control plane: component roles, Strategy Pattern, DooD containerisation, Kubernetes migration strategy |
+| [cluster_controller.md](./cluster_controller.md) | Java gRPC control plane: Docker and Kubernetes profiles, Fabric8 scaling, readiness checks, and health reporting |
 | [monitoring.md](./monitoring.md) | Prometheus scrape config, DNS service discovery, Grafana provisioning, available metrics |
 | [infrastructure.md](./infrastructure.md) | Docker Compose topology, Kafka KRaft setup, Redis roles, networking, port reference |
 | [kubernetes_migration.md](./kubernetes_migration.md) | Minikube migration architecture, local image workflow, startup commands, and localhost access |
@@ -39,7 +40,8 @@ flowchart TD
     ClusterCtrl["cluster_controller (Java gRPC)\nPort 9095"]
     RedisPubSub["Redis Pub/Sub\n'simulation-config' channel"]
     RedisListener["redis_listener.py\nin each producer"]
-    DockerCompose["docker compose --scale"]
+    DockerCompose["Docker Compose API via CLI"]
+    KubernetesAPI["Kubernetes API Server"]
     Prometheus["Prometheus\nscrapes :8000, :8002, :9121"]
     Grafana["Grafana\nPort 3000"]
 
@@ -57,7 +59,8 @@ flowchart TD
     Gateway -->|gRPC call| ClusterCtrl
     
     ClusterCtrl -->|UpdateSimulationConfig| RedisPubSub
-    ClusterCtrl -->|ScaleWorker| DockerCompose
+    ClusterCtrl -->|docker profile: CLI| DockerCompose
+    ClusterCtrl -->|kubernetes profile: HTTPS REST via Fabric8| KubernetesAPI
     RedisPubSub --> RedisListener
 
     Prometheus -->|PromQL| Grafana
@@ -69,9 +72,11 @@ flowchart TD
 
 ## Conventions Used in These Docs
 
-- **Service name** refers to the Docker Compose service identifier (e.g., `producer`, `fraud-detector`)
+- **Service name** refers to the Docker Compose service or Kubernetes Deployment identifier (e.g., `producer`, `fraud-detector`)
 - **Port (internal)** means accessible only within the `fraud-detection-net` Docker network
 - **Port (host)** means mapped to `localhost` on your machine
 
 > **Note on `ARCHITECTURE_DECISIONS.md`:**
 > The canonical version lives at the project root ([`../ARCHITECTURE_DECISIONS.md`](../ARCHITECTURE_DECISIONS.md)) and is referenced by the main `README.md`. The copy here is for convenience when browsing documentation locally.
+
+For Kubernetes networking and localhost access, see [kubernetes_resources.md](./kubernetes_resources.md).
