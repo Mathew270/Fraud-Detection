@@ -3,6 +3,7 @@ __pycache__/
 *.pyo
 *.pyd
 .env
+.venv*/
 app/.venv/
 .pytest_cache/
 
@@ -60,4 +61,5 @@ out/
 /dist/
 /nbdist/
 /.nb-gradle/
-.vscode/
+/.vscode/*
+!/.vscode/settings.json
